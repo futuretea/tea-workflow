@@ -6,7 +6,6 @@ rust-version = "1.89"
 description = "Declarative passive control-plane CLI for AI engineering delivery and review workflows."
 license = "Apache-2.0"
 repository = "https://github.com/futuretea/tea-workflow"
-homepage = "https://github.com/futuretea/tea-workflow"
 readme = "README.md"
 keywords = ["workflow", "cli", "ai", "agent", "state-machine"]
 categories = ["command-line-utilities", "development-tools"]

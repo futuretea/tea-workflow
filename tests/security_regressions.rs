@@ -1,7 +1,9 @@
 use serde_json::json;
 use std::fs;
 use std::path::Path;
-use tea_workflow::commands::{cmd_amend, cmd_begin, cmd_complete, cmd_init, cmd_status, cmd_stop};
+#[cfg(unix)]
+use tea_workflow::commands::{cmd_amend, cmd_status, cmd_stop};
+use tea_workflow::commands::{cmd_begin, cmd_complete, cmd_init};
 use tea_workflow::twl::compile_file;
 use tempfile::TempDir;
 
