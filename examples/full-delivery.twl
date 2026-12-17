@@ -1,0 +1,72 @@
+import "./lib/review-cycle.twl" as rc
+
+workflow "full-delivery" {
+  runs_dir = ".tea-workflow/runs"
+  budget   = 8
+
+  request {
+    required = ["request_ref"]
+    types {
+      request_ref: path
+    }
+    meta {
+      pipeline = "plan-code-fanout-review"
+    }
+  }
+
+  use rc.review_cycle as plan {
+    writer_skill   = "plan-author"
+    reviewer_skill = "plan-reviewer"
+    target_scope   = ["docs"]
+    max_rounds     = 3
+  }
+
+  use rc.review_cycle as code {
+    writer_skill   = "coder"
+    reviewer_skill = "code-reviewer"
+    target_scope   = ["src"]
+    max_rounds     = 3
+  }
+
+  node prepare_audits {
+    execution = "coordinator"
+    skill     = "coordinator"
+    goal      = "Declare independent parallel readiness audit slices"
+    facts {
+      audit_slices: list
+    }
+    on "ok" -> audits
+  }
+
+  fanout audits {
+    items         = facts.audit_slices
+    join          = readiness_gate
+    execution     = "delegated"
+    skill         = "readiness-auditor"
+    outputs       = ["audit_report_ref"]
+    read_scope    = ["."]
+    readonly      = true
+    distinct_from = [run.owner, node.code.write.executors, fanout.audits.prior_executors]
+    max_visits    = 2
+    on "needs_decision" -> pause
+    on "failed"         -> block("audit_failed")
+  }
+
+  node readiness_gate {
+    execution = "coordinator"
+    skill     = "release-gate"
+    goal      = "Verify all parallel audit reports before completion"
+    inputs {
+      reports = fanout.audits.outputs.audit_report_ref
+    }
+    facts {
+      ready: bool
+    }
+    on "ok" when facts.ready == true -> finish
+    on "ok" -> block("readiness_rejected")
+  }
+
+  entry = plan.entry
+  on plan.exit -> code.entry
+  on code.exit -> prepare_audits
+}

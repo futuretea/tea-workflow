@@ -1,0 +1,45 @@
+{
+  "name": "@futuretea/tea-workflow",
+  "version": "0.1.0",
+  "description": "Declarative passive control-plane CLI for AI engineering delivery and review workflows",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/futuretea/tea-workflow.git"
+  },
+  "homepage": "https://github.com/futuretea/tea-workflow#readme",
+  "bugs": {
+    "url": "https://github.com/futuretea/tea-workflow/issues"
+  },
+  "keywords": [
+    "workflow",
+    "ai",
+    "agent",
+    "state-machine",
+    "delivery",
+    "review",
+    "cli",
+    "rust"
+  ],
+  "bin": {
+    "tea-workflow": "bin/tea-workflow.js"
+  },
+  "files": [
+    "bin/",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "optionalDependencies": {
+    "@futuretea/tea-workflow-darwin-arm64": "0.1.0",
+    "@futuretea/tea-workflow-darwin-x64": "0.1.0",
+    "@futuretea/tea-workflow-linux-x64-gnu": "0.1.0",
+    "@futuretea/tea-workflow-linux-arm64-gnu": "0.1.0",
+    "@futuretea/tea-workflow-win32-x64-msvc": "0.1.0"
+  }
+}

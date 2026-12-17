@@ -1,0 +1,42 @@
+import "./lib/review-cycle.twl" as rc
+
+workflow "code-and-review" {
+  runs_dir = ".tea-workflow/runs"
+  budget   = 4
+
+  request {
+    required = ["spec_ref"]
+    defaults {
+      strict_mode = true
+    }
+    types {
+      spec_ref: path
+      strict_mode: bool
+    }
+  }
+
+  node intake {
+    execution = "coordinator"
+    skill     = "planner"
+    goal      = "Confirm spec and authorize implementation scope"
+    inputs {
+      spec = request.spec_ref
+    }
+    on "ok"             -> impl.entry
+    on "needs_decision" -> pause
+  }
+
+  use rc.review_cycle as impl {
+    writer_skill   = "implementer"
+    reviewer_skill = "code-reviewer"
+    target_scope   = ["src"]
+    max_rounds     = 3
+  }
+
+  entry = intake
+  on impl.exit -> finish
+
+  meta {
+    category = "engineering-delivery"
+  }
+}

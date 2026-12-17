@@ -1,0 +1,49 @@
+template review_cycle(
+  writer_skill,
+  reviewer_skill,
+  target_scope = ["docs"],
+  max_rounds = 3
+) {
+  entry = write
+
+  node write {
+    execution   = "coordinator"
+    skill       = writer_skill
+    goal        = "Produce or revise deliverable within target_scope"
+    outputs     = ["doc_ref"]
+    write_scope = target_scope
+    max_visits  = max_rounds
+    on "ok"             -> review
+    on "needs_decision" -> pause
+    on "failed"         -> block("writer_failed")
+  }
+
+  node review {
+    execution     = "delegated"
+    skill         = reviewer_skill
+    goal          = "Independently review deliverable against acceptance criteria"
+    inputs {
+      doc = node.write.outputs.doc_ref
+    }
+    outputs       = ["review_report_ref"]
+    read_scope    = target_scope
+    readonly      = true
+    distinct_from = [run.owner, node.write.executors, self.prior_executors]
+    max_visits    = max_rounds
+    facts {
+      verdict: enum("pass", "fail")
+      blockers: int
+    }
+    on "ok"     -> gate
+    on "failed" -> block("reviewer_failed")
+  }
+
+  node gate {
+    execution  = "coordinator"
+    skill      = writer_skill
+    goal       = "Route review verdict to exit or bounded rework"
+    max_visits = max_rounds
+    on "ok" when node.review.facts.verdict == "pass" && node.review.facts.blockers == 0 -> exit
+    on "ok" -> write cost 1
+  }
+}

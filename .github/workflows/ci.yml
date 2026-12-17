@@ -1,0 +1,63 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        if: matrix.os == 'ubuntu-22.04'
+        with:
+          node-version: "22"
+
+      - name: Verify Cargo.toml and npm package versions match
+        if: matrix.os == 'ubuntu-22.04'
+        run: node scripts/stage-npm-packages.mjs --check-only
+
+      - name: Check formatting
+        if: matrix.os == 'ubuntu-22.04'
+        run: cargo fmt --check
+
+      - name: Clippy
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Test
+        run: cargo test
+
+      - name: Build release & smoke-test examples and npm wrapper
+        if: matrix.os == 'ubuntu-22.04'
+        shell: bash
+        run: |
+          cargo build --release
+          ./target/release/tea-workflow --version
+          for f in examples/*.twl; do
+            ./target/release/tea-workflow validate-def "$f" --repo-root . --json
+            ./target/release/tea-workflow compile-def "$f" --repo-root . > /dev/null
+          done
+          mkdir -p dist/ci-artifacts/x86_64-unknown-linux-gnu
+          cp target/release/tea-workflow dist/ci-artifacts/x86_64-unknown-linux-gnu/tea-workflow
+          node scripts/stage-npm-packages.mjs \
+            --artifacts-dir dist/ci-artifacts \
+            --out-dir dist/npm \
+            --only linux-x64-gnu
+          mkdir -p dist/npm/tea-workflow/node_modules/@futuretea
+          cp -R dist/npm/tea-workflow-linux-x64-gnu dist/npm/tea-workflow/node_modules/@futuretea/tea-workflow-linux-x64-gnu
+          node dist/npm/tea-workflow/bin/tea-workflow.js --version
+          node dist/npm/tea-workflow/bin/tea-workflow.js validate-def examples/minimal-review.twl --repo-root . --json

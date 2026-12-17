@@ -1,0 +1,288 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch: {}
+
+permissions: {}
+
+jobs:
+  verify:
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+      tag: ${{ steps.ver.outputs.tag }}
+      prerelease: ${{ steps.ver.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Validate release version, tag & credentials
+        id: ver
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          CARGO_VER=$(grep -m1 '^version = ' Cargo.toml | sed -E 's/version = "([^"]+)"/\1/')
+          node scripts/stage-npm-packages.mjs --check-only --version "$CARGO_VER"
+          if [ "$EVENT_NAME" = "push" ]; then
+            EXPECTED_TAG="v${CARGO_VER}"
+            if [ "$REF_NAME" != "$EXPECTED_TAG" ]; then
+              echo "Tag mismatch: tag=$REF_NAME != expected $EXPECTED_TAG" >&2
+              exit 1
+            fi
+            if [ -z "$NPM_TOKEN" ]; then
+              echo "NPM_TOKEN secret is not configured; aborting before build/release." >&2
+              exit 1
+            fi
+            echo "tag=$REF_NAME" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=v${CARGO_VER}" >> "$GITHUB_OUTPUT"
+          fi
+          if [[ "$CARGO_VER" == *-* ]]; then
+            echo "prerelease=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "prerelease=false" >> "$GITHUB_OUTPUT"
+          fi
+          echo "version=$CARGO_VER" >> "$GITHUB_OUTPUT"
+
+      - name: Format, clippy & tests
+        run: |
+          cargo fmt --check
+          cargo clippy --all-targets -- -D warnings
+          cargo test
+
+  build:
+    needs: verify
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - id: darwin-arm64
+            target: aarch64-apple-darwin
+            os: macos-latest
+            bin: tea-workflow
+            ext: tar.gz
+          - id: darwin-x64
+            target: x86_64-apple-darwin
+            os: macos-latest
+            bin: tea-workflow
+            ext: tar.gz
+          - id: linux-x64-gnu
+            target: x86_64-unknown-linux-gnu
+            os: ubuntu-22.04
+            bin: tea-workflow
+            ext: tar.gz
+          - id: linux-arm64-gnu
+            target: aarch64-unknown-linux-gnu
+            os: ubuntu-22.04
+            bin: tea-workflow
+            ext: tar.gz
+          - id: win32-x64-msvc
+            target: x86_64-pc-windows-msvc
+            os: windows-latest
+            bin: tea-workflow.exe
+            ext: zip
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+
+      - name: Install Linux ARM64 cross-compiler
+        if: matrix.target == 'aarch64-unknown-linux-gnu'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-aarch64-linux-gnu
+
+      - name: Build release binary
+        env:
+          TARGET: ${{ matrix.target }}
+          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
+          CC_aarch64_unknown_linux_gnu: aarch64-linux-gnu-gcc
+        run: cargo build --release --target "$TARGET"
+        shell: bash
+
+      - name: Package release archive & raw binary
+        env:
+          TARGET: ${{ matrix.target }}
+          ID: ${{ matrix.id }}
+          BIN: ${{ matrix.bin }}
+          EXT: ${{ matrix.ext }}
+          TAG: ${{ needs.verify.outputs.tag }}
+        shell: bash
+        run: |
+          mkdir -p "dist/bin/${TARGET}" dist/archives
+          cp "target/${TARGET}/release/${BIN}" "dist/bin/${TARGET}/${BIN}"
+          ARCHIVE_BASE="tea-workflow-${TAG}-${ID}"
+          if [ "$EXT" = "tar.gz" ]; then
+            tar -C "dist/bin/${TARGET}" -czf "dist/archives/${ARCHIVE_BASE}.tar.gz" "${BIN}"
+          else
+            7z a "dist/archives/${ARCHIVE_BASE}.zip" "./dist/bin/${TARGET}/${BIN}"
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bin-${{ matrix.id }}
+          path: dist/bin/${{ matrix.target }}/${{ matrix.bin }}
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: archive-${{ matrix.id }}
+          path: dist/archives/*
+          if-no-files-found: error
+
+  github-release:
+    needs: [verify, build]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: archive-*
+          path: dist/archives
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS and create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.verify.outputs.tag }}
+          PRERELEASE: ${{ needs.verify.outputs.prerelease }}
+        run: |
+          cd dist/archives
+          sha256sum tea-workflow-* > SHA256SUMS.txt
+          ARGS=(--generate-notes --title "$TAG")
+          if [ "$PRERELEASE" = "true" ]; then
+            ARGS+=(--prerelease)
+          fi
+          gh release create "$TAG" "${ARGS[@]}" tea-workflow-* SHA256SUMS.txt
+
+  publish-npm:
+    needs: [verify, build, github-release]
+    if: ${{ !cancelled() && needs.verify.result == 'success' && needs.build.result == 'success' && (github.event_name == 'workflow_dispatch' || needs.github-release.result == 'success') }}
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          registry-url: "https://registry.npmjs.org"
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: bin-darwin-arm64
+          path: dist/artifacts/aarch64-apple-darwin
+      - uses: actions/download-artifact@v4
+        with:
+          name: bin-darwin-x64
+          path: dist/artifacts/x86_64-apple-darwin
+      - uses: actions/download-artifact@v4
+        with:
+          name: bin-linux-x64-gnu
+          path: dist/artifacts/x86_64-unknown-linux-gnu
+      - uses: actions/download-artifact@v4
+        with:
+          name: bin-linux-arm64-gnu
+          path: dist/artifacts/aarch64-unknown-linux-gnu
+      - uses: actions/download-artifact@v4
+        with:
+          name: bin-win32-x64-msvc
+          path: dist/artifacts/x86_64-pc-windows-msvc
+
+      - name: Stage npm platform & wrapper packages
+        env:
+          VERSION: ${{ needs.verify.outputs.version }}
+        run: |
+          node scripts/stage-npm-packages.mjs \
+            --version "$VERSION" \
+            --artifacts-dir dist/artifacts \
+            --out-dir dist/npm
+
+      - name: Dry-run pack check
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          for dir in dist/npm/tea-workflow-* dist/npm/tea-workflow; do
+            echo "=== npm pack --dry-run: $dir ==="
+            (cd "$dir" && npm pack --dry-run)
+          done
+
+      - name: Publish platform packages then @futuretea/tea-workflow
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          PRERELEASE: ${{ needs.verify.outputs.prerelease }}
+          REPO_PRIVATE: ${{ github.event.repository.private }}
+        run: |
+          if [ -z "$NODE_AUTH_TOKEN" ]; then
+            echo "NPM_TOKEN secret is not configured; cannot publish @futuretea/tea-workflow." >&2
+            exit 1
+          fi
+          PUBLISH_ARGS=(--access public)
+          if [ "$REPO_PRIVATE" != "true" ]; then
+            PUBLISH_ARGS+=(--provenance)
+          fi
+          if [ "$PRERELEASE" = "true" ]; then
+            PUBLISH_ARGS+=(--tag next)
+          fi
+          for dir in \
+            dist/npm/tea-workflow-darwin-arm64 \
+            dist/npm/tea-workflow-darwin-x64 \
+            dist/npm/tea-workflow-linux-x64-gnu \
+            dist/npm/tea-workflow-linux-arm64-gnu \
+            dist/npm/tea-workflow-win32-x64-msvc; do
+            echo "Publishing $dir ..."
+            (cd "$dir" && npm publish "${PUBLISH_ARGS[@]}")
+          done
+          echo "Publishing dist/npm/tea-workflow ..."
+          (cd dist/npm/tea-workflow && npm publish "${PUBLISH_ARGS[@]}")
+
+  publish-homebrew:
+    name: Trigger Homebrew Tap Sync
+    needs: [verify, github-release]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && needs.verify.outputs.prerelease != 'true'
+    runs-on: ubuntu-22.04
+    permissions: {}
+    steps:
+      - name: Dispatch release-published event to futuretea/homebrew-tap
+        shell: bash
+        env:
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          RELEASE_TAG: ${{ needs.verify.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$HOMEBREW_TAP_TOKEN" ]]; then
+            echo "::warning::HOMEBREW_TAP_TOKEN is not configured; futuretea/homebrew-tap will sync on schedule or manual workflow_dispatch."
+            exit 0
+          fi
+          payload="$(jq -n --arg formula "tea-workflow" --arg tag "$RELEASE_TAG" \
+            '{event_type: "release-published", client_payload: {formula: $formula, tag: $tag}}')"
+          curl --fail-with-body -sS -X POST \
+            -H "Accept: application/vnd.github+json" \
+            -H "Authorization: Bearer ${HOMEBREW_TAP_TOKEN}" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            "https://api.github.com/repos/futuretea/homebrew-tap/dispatches" \
+            -d "$payload"

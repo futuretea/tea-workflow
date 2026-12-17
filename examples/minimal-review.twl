@@ -1,0 +1,26 @@
+import "./lib/review-cycle.twl" as rc
+
+workflow "minimal-review" {
+  runs_dir = ".tea-workflow/runs"
+  budget   = 3
+
+  request {
+    required = ["request_ref"]
+    types {
+      request_ref: path
+    }
+    meta {
+      owner_team = "platform"
+    }
+  }
+
+  use rc.review_cycle as draft {
+    writer_skill   = "author"
+    reviewer_skill = "peer-review"
+    target_scope   = ["docs"]
+    max_rounds     = 3
+  }
+
+  entry = draft.entry
+  on draft.exit -> finish
+}

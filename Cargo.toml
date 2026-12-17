@@ -1,0 +1,44 @@
+[package]
+name = "tea-workflow"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+description = "Declarative passive control-plane CLI for AI engineering delivery and review workflows."
+license = "Apache-2.0"
+repository = "https://github.com/futuretea/tea-workflow"
+homepage = "https://github.com/futuretea/tea-workflow"
+readme = "README.md"
+keywords = ["workflow", "cli", "ai", "agent", "state-machine"]
+categories = ["command-line-utilities", "development-tools"]
+exclude = [
+  ".github/",
+  "AGENTS.md",
+  "REVIEW.md",
+  "dist/",
+  "npm/",
+  "scripts/",
+  "tea-guard.yaml",
+]
+
+[[bin]]
+name = "tea-workflow"
+path = "src/main.rs"
+
+[dependencies]
+chrono = { version = "0.4", features = ["serde"] }
+clap = { version = "4", features = ["derive"] }
+hex = "0.4"
+regex = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+thiserror = "2"
+uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

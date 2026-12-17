@@ -1,0 +1,28 @@
+version: 1
+
+exclude:
+  - "target/**"
+  - ".tea-workflow/**"
+
+primitives:
+  - name: atomic-write-only
+    entry: "src/store.rs"
+    scope: ["src/**"]
+    forbid_pattern: 'fs::(write|OpenOptions)'
+    why: "All persisted run state writes must use src/store.rs atomic_write_file or with_run_lock."
+    hint: "Route file writes through crate::store::atomic_write_file."
+
+size:
+  max_file_lines: 600
+  max_func_lines: 80
+  max_cyclomatic: 15
+  exclude_tests: true
+  exclude:
+    - "tests/**"
+
+docs:
+  paths:
+    - "AGENTS.md"
+    - "CONTRACT.md"
+    - "REVIEW.md"
+    - "README.md"

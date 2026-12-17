@@ -1,0 +1,15 @@
+# Changelog
+
+All notable changes to `tea-workflow` will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Added
+
+- **TWL (Tea Workflow Lang, `.twl`) static compiler**: Zero-dependency Rust lexer and parser with `file:line:col` spans, confined repo-relative `import`, nested parameterized `template`/`use` expansion (`depth <= 16`, `nodes <= 256`, `edges <= 1024`) with conditional `on <alias>.exit` rewiring, strict closed schema (`meta { ... }` escape hatch), optional `facts` (`k?: <type>`), compile-time strict expression/enum/default type checking, static reachability/termination checks, and deterministic `twl.ir.v1` JSON output.
+- **Generic passive control-plane kernel (`twl.run.v1`)**: Flat `NodeInstance`, bounded conditional edges (`max_visits` / cross-stage `budget` & edge `cost`), dynamic `fanout`/`join` with serial `(join_group_id, round)` convergence, commit-time `distinct_from` identity isolation, `write_scope`/`read_scope`/`readonly`/`locks` concurrency exclusions, SHA-256 `input_snapshot` & sibling `batch_input_drift` detection, `needs_decision`/`answer`, `amend`, `recover`, `stop`, `finish`, and exact idempotent `complete` replay over atomic `0o600` persistence.
+- **15 generic CLI subcommands**: `validate-def`, `compile-def`, `graph` (Mermaid & Graphviz DOT), `init`, `status`, `next`, `begin`, `bind`, `complete`, `recover`, `answer`, `amend`, `stop`, `finish`, and `ledger`.
+- **Examples, docs & test suites**: Modular TWL examples (`examples/lib/review-cycle.twl`, `minimal-review.twl`, `code-and-review.twl`, `full-delivery.twl`), `docs/twl-spec.md`, companion agent skill, and parser/compiler/invariant/PBT/E2E/security regression suites.
