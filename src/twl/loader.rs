@@ -29,7 +29,8 @@ pub fn load_module_graph(repo_root: &Path, entry_file: &Path) -> Result<ModuleGr
 
 fn resolve_entry_root(repo_root: &Path, entry_file: &Path) -> Result<(PathBuf, String)> {
     let raw_entry = entry_file.to_string_lossy().to_string();
-    match canonical_ref(repo_root, &raw_entry, PathOpts::resolve().exists_file()) {
+    let in_repo_candidate = entry_rel_under_repo(repo_root, entry_file).unwrap_or_else(|| raw_entry.clone());
+    match canonical_ref(repo_root, &in_repo_candidate, PathOpts::resolve().exists_file()) {
         Ok(resolved) => Ok((repo_root.to_path_buf(), resolved.ref_path)),
         Err(err) => {
             if !is_safe_external_entry(repo_root, entry_file, &raw_entry) {
@@ -56,10 +57,55 @@ fn resolve_entry_root(repo_root: &Path, entry_file: &Path) -> Result<(PathBuf, S
     }
 }
 
+fn entry_rel_under_repo(repo_root: &Path, entry_file: &Path) -> Option<String> {
+    if entry_file.is_relative() {
+        return relative_path_to_posix(entry_file);
+    }
+    if let Ok(rel) = entry_file.strip_prefix(repo_root) {
+        return relative_path_to_posix(rel);
+    }
+    let real_root = canonicalize_path(repo_root).ok()?;
+    if let Ok(rel) = entry_file.strip_prefix(&real_root) {
+        return relative_path_to_posix(rel);
+    }
+    let mut prefix = PathBuf::new();
+    let comps: Vec<_> = entry_file.components().collect();
+    for (idx, comp) in comps.iter().enumerate() {
+        prefix.push(comp);
+        if let Ok(resolved) = canonicalize_path(&prefix)
+            && resolved == real_root
+        {
+            let tail: PathBuf = comps[idx + 1..].iter().collect();
+            return relative_path_to_posix(&tail);
+        }
+    }
+    None
+}
+
+fn relative_path_to_posix(rel: &Path) -> Option<String> {
+    use std::path::Component;
+    let mut segs = Vec::new();
+    for comp in rel.components() {
+        match comp {
+            Component::CurDir => {}
+            Component::Normal(os) => {
+                let s = os.to_str()?;
+                if s.is_empty() || s.contains('/') || s.contains('\\') || s.bytes().any(|b| b < 0x20 || b == 0x7f) {
+                    return None;
+                }
+                segs.push(s);
+            }
+            _ => return None,
+        }
+    }
+    if segs.is_empty() { None } else { Some(segs.join("/")) }
+}
+
 fn is_safe_external_entry(repo_root: &Path, entry_file: &Path, raw: &str) -> bool {
     use std::path::Component;
+    let has_forbidden_backslash = cfg!(not(windows)) && raw.contains('\\');
     if !entry_file.is_absolute()
-        || raw.contains('\\')
+        || has_forbidden_backslash
         || raw.bytes().any(|b| b < 0x20 || b == 0x7f)
         || entry_file.components().any(|c| matches!(c, Component::ParentDir))
     {

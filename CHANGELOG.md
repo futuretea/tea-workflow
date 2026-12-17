@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-16
+
 ### Added
 
 - **TWL (Tea Workflow Lang, `.twl`) static compiler**: Zero-dependency Rust lexer and parser with `file:line:col` spans, confined repo-relative `import`, nested parameterized `template`/`use` expansion (`depth <= 16`, `nodes <= 256`, `edges <= 1024`) with conditional `on <alias>.exit` rewiring, strict closed schema (`meta { ... }` escape hatch), optional `facts` (`k?: <type>`), compile-time strict expression/enum/default type checking, static reachability/termination checks, and deterministic `twl.ir.v1` JSON output.
