@@ -11,8 +11,8 @@ use crate::twl::checker::validate_compiled_workflow;
 use crate::twl::loader::{ModuleGraph, load_module_graph};
 use crate::twl::lowering::{
     LocalScope, RawDistinctRef, RawInputRef, bind_template_args, conjoin_conditions, lower_expr, lower_meta_map,
-    lower_request, opt_bool, opt_string, opt_string_list, opt_u64, opt_write_scope, parse_exec_mode, qualify,
-    remap_distinct, remap_inputs, req_ident_or_str, req_string, span_err,
+    lower_request, opt_bool, opt_read_scope_from, opt_string, opt_string_list, opt_u64, opt_write_scope,
+    parse_exec_mode, qualify, remap_distinct, remap_inputs, req_ident_or_str, req_string, span_err,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -191,6 +191,7 @@ impl<'a> Expander<'a> {
             inputs: BTreeMap::new(),
             outputs,
             read_scope,
+            read_scope_from: opt_read_scope_from(n.read_scope_from.as_ref(), params, &n.span)?,
             write_scope,
             write_scope_from_request,
             locks,
@@ -245,6 +246,7 @@ impl<'a> Expander<'a> {
             inputs: BTreeMap::new(),
             outputs,
             read_scope,
+            read_scope_from: opt_read_scope_from(f.read_scope_from.as_ref(), params, &f.span)?,
             write_scope,
             write_scope_from_request,
             locks,

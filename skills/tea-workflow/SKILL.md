@@ -33,6 +33,7 @@ Guide AI coding agents to author external declarative **TWL (`.twl`)** workflow 
 ### 2. Author or Validate TWL Definitions (`.twl`)
 
 1. Start from `examples/lib/review-cycle.twl` and `examples/{minimal-review,code-and-review,full-delivery}.twl`, referencing `docs/twl-spec.md`.
+   For a scope determined by the preceding step, declare `read_scope_from = upstream.outputs.files` on the receiving node or fanout. Every activating node must output `files`, a non-empty manifest of repository-relative paths. Use the `begin` envelope's resolved `read_scope` for the current attempt.
 2. Validate and inspect the flattened `twl.ir.v1` JSON:
    ```bash
    tea-workflow validate-def path/to/workflow.twl --repo-root . --json

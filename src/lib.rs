@@ -8,6 +8,7 @@ pub mod graph;
 pub mod ir;
 pub mod ledger;
 pub mod paths;
+mod read_scope;
 pub mod state;
 pub mod store;
 pub mod twl;

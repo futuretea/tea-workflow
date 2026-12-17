@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Nodes and fanouts can use `read_scope_from = upstream.outputs.files` to snapshot a manifest and its members alongside explicit inputs and static reads. Each visit binds the manifest from its activating attempt.
+
+### Fixed
+
+- Directory snapshots now include regular files named like ignored directories and report unreadable entries instead of silently skipping them.
+
 ## [0.2.0] - 2026-12-16
 
 ### Added

@@ -37,7 +37,7 @@ pub(crate) fn validate_compiled_workflow(
             &node.id,
             node.execution,
             node.readonly,
-            &node.read_scope,
+            !node.read_scope.is_empty() || node.read_scope_from.is_some(),
             !node.write_scope.is_empty() || node.write_scope_from_request,
             node.max_visits,
             &node.distinct_from,
@@ -55,7 +55,7 @@ pub(crate) fn validate_compiled_workflow(
             &fanout.id,
             fanout.execution,
             fanout.readonly,
-            &fanout.read_scope,
+            !fanout.read_scope.is_empty() || fanout.read_scope_from.is_some(),
             !fanout.write_scope.is_empty() || fanout.write_scope_from_request,
             fanout.max_visits,
             &fanout.distinct_from,
@@ -96,7 +96,7 @@ fn validate_common_constraints(
     id: &str,
     execution: ExecutionMode,
     readonly: bool,
-    read_scope: &[String],
+    has_read_scope: bool,
     has_write_scope: bool,
     max_visits: u64,
     distinct_from: &[DistinctFromExpr],
@@ -104,11 +104,13 @@ fn validate_common_constraints(
     if max_visits < 1 {
         return Err(issue_err("invalid-max-visits", id, format!("'{id}' max_visits must be >= 1")));
     }
-    if readonly && (has_write_scope || read_scope.is_empty()) {
+    if readonly && (has_write_scope || !has_read_scope) {
         return Err(issue_err(
             "invalid-readonly-scope",
             id,
-            format!("readonly node/fanout '{id}' requires empty write_scope and non-empty read_scope"),
+            format!(
+                "readonly node/fanout '{id}' requires empty write_scope and non-empty read_scope or read_scope_from"
+            ),
         ));
     }
     if execution == ExecutionMode::Coordinator && distinct_from.contains(&DistinctFromExpr::RunOwner) {
@@ -284,8 +286,36 @@ fn validate_graph_refs(wf: &CompiledWorkflow) -> Result<()> {
             validate_fanout_edge(&fanout.id, edge)?;
         }
     }
+    validate_scope_sources(wf)?;
     validate_graph_topology(wf)?;
     validate_graph_exprs(wf)
+}
+
+fn validate_scope_sources(wf: &CompiledWorkflow) -> Result<()> {
+    for id in wf.entry.iter().chain(wf.fanouts.values().map(|f| &f.join)) {
+        if wf.nodes[id].read_scope_from.is_some() {
+            return Err(issue_err("invalid-read-scope-source", id, format!("'{id}' requires a direct upstream node")));
+        }
+    }
+    for source in wf.nodes.values() {
+        for edge in &source.edges {
+            let key = match &edge.target {
+                EdgeTarget::Node { node_id } => &wf.nodes[node_id].read_scope_from,
+                EdgeTarget::Fanout { fanout_id } => &wf.fanouts[fanout_id].read_scope_from,
+                _ => continue,
+            };
+            if let Some(key) = key
+                && !source.outputs.contains(key)
+            {
+                return Err(issue_err(
+                    "invalid-read-scope-source",
+                    &source.id,
+                    format!("upstream node '{}' must declare output '{key}' for read_scope_from", source.id),
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 fn validate_graph_exprs(wf: &CompiledWorkflow) -> Result<()> {

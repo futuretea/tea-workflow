@@ -24,6 +24,22 @@ pub(crate) fn effective_write_scope<'a>(state: &'a RunState, node: &'a NodeInsta
     if node.spec.write_scope_from_request { &state.request.scope } else { &node.spec.write_scope }
 }
 
+fn active_scope(node: &NodeInstance) -> &[String] {
+    if node.spec.read_scope_from.is_some() {
+        &node.active_attempt().expect("active scope requires running node").input_snapshot.refs
+    } else {
+        &node.spec.read_scope
+    }
+}
+
+pub(crate) fn active_canonical<'a>(node: &'a NodeInstance, root: &Path) -> Result<std::borrow::Cow<'a, [String]>> {
+    if node.spec.read_scope_from.is_some() {
+        Ok(std::borrow::Cow::Borrowed(active_scope(node)))
+    } else {
+        Ok(std::borrow::Cow::Owned(canon_scopes(root, &node.spec.read_scope)?))
+    }
+}
+
 pub(crate) fn build_begin_envelope(
     node: &NodeInstance,
     req_scope: &[String],
@@ -32,7 +48,7 @@ pub(crate) fn build_begin_envelope(
     decision_answer: &Option<Value>,
 ) -> Value {
     let write_scope = if node.spec.write_scope_from_request { req_scope } else { &node.spec.write_scope };
-    json!({
+    let mut envelope = json!({
         "node_id": node.id,
         "attempt_id": attempt_id,
         "execution": node.spec.execution,
@@ -40,27 +56,35 @@ pub(crate) fn build_begin_envelope(
         "goal": node.spec.goal,
         "inputs": resolved_inputs,
         "outputs": node.spec.outputs,
-        "read_scope": node.spec.read_scope,
+        "read_scope": active_scope(node),
         "write_scope": write_scope,
         "locks": node.spec.locks,
         "readonly": node.spec.readonly,
         "decision_answer": decision_answer,
         "meta": node.spec.meta,
-    })
+    });
+    if let Some(manifest) = &node.scope_manifest {
+        envelope["read_scope_manifest"] = json!(&manifest.r#ref);
+    }
+    envelope
 }
 
-pub(crate) fn check_concurrency_exclusions(state: &RunState, candidate: &NodeInstance, repo_root: &Path) -> Result<()> {
+pub(crate) fn check_concurrency_exclusions(
+    state: &RunState,
+    candidate: &NodeInstance,
+    cand_r: &[String],
+    repo_root: &Path,
+) -> Result<()> {
     let cand_w = canon_scopes(repo_root, effective_write_scope(state, candidate))?;
-    let cand_r = canon_scopes(repo_root, &candidate.spec.read_scope)?;
     let cand_locks: BTreeSet<&str> = candidate.spec.locks.iter().map(String::as_str).collect();
     for other in state.nodes.values() {
         if other.id == candidate.id || other.active_attempt().is_none() {
             continue;
         }
         let oth_w = canon_scopes(repo_root, effective_write_scope(state, other))?;
-        let oth_r = canon_scopes(repo_root, &other.spec.read_scope)?;
+        let oth_r = active_canonical(other, repo_root)?;
         let scope_conflict =
-            any_overlap(&cand_w, &oth_w) || any_overlap(&cand_w, &oth_r) || any_overlap(&cand_r, &oth_w);
+            any_overlap(&cand_w, &oth_w) || any_overlap(&cand_w, &oth_r) || any_overlap(cand_r, &oth_w);
         if scope_conflict {
             return Err(WfError::msg(format!(
                 "scope conflict between node '{}' and active node '{}'",
@@ -286,7 +310,7 @@ fn validate_submitted_outputs(
 ) -> Result<BTreeMap<String, String>> {
     let run_dir = state.run_dir_rel();
     let canon_write = canon_scopes(repo_root, effective_write_scope(state, node))?;
-    let canon_read = canon_scopes(repo_root, &node.spec.read_scope)?;
+    let canon_read = active_canonical(node, repo_root)?;
     let resolved_input_set: BTreeSet<String> =
         resolve_node_input_files(state, node, repo_root).unwrap_or_default().into_values().flatten().collect();
 

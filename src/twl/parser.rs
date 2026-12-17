@@ -354,6 +354,7 @@ impl Parser {
             inputs: Vec::new(),
             outputs: None,
             read_scope: None,
+            read_scope_from: None,
             write_scope: None,
             locks: None,
             readonly: None,
@@ -387,6 +388,7 @@ impl Parser {
             "goal" => &mut n.goal,
             "outputs" => &mut n.outputs,
             "read_scope" => &mut n.read_scope,
+            "read_scope_from" => &mut n.read_scope_from,
             "write_scope" => &mut n.write_scope,
             "locks" => &mut n.locks,
             "readonly" => &mut n.readonly,
@@ -394,8 +396,7 @@ impl Parser {
             "max_visits" => &mut n.max_visits,
             _ => return Ok(false),
         };
-        *slot = Some(self.parse_eq_value()?);
-        Ok(true)
+        self.set_attr(kw, slot)
     }
 
     fn parse_node_block(&mut self, kw: &str, span: Span, n: &mut NodeDecl) -> Result<bool> {
@@ -422,6 +423,7 @@ impl Parser {
             inputs: Vec::new(),
             outputs: None,
             read_scope: None,
+            read_scope_from: None,
             write_scope: None,
             locks: None,
             readonly: None,
@@ -461,6 +463,7 @@ impl Parser {
             "goal" => &mut f.goal,
             "outputs" => &mut f.outputs,
             "read_scope" => &mut f.read_scope,
+            "read_scope_from" => &mut f.read_scope_from,
             "write_scope" => &mut f.write_scope,
             "locks" => &mut f.locks,
             "readonly" => &mut f.readonly,
@@ -468,8 +471,7 @@ impl Parser {
             "max_visits" => &mut f.max_visits,
             _ => return Ok(false),
         };
-        *slot = Some(self.parse_eq_value()?);
-        Ok(true)
+        self.set_attr(kw, slot)
     }
 
     fn parse_fanout_block(&mut self, kw: &str, span: Span, f: &mut FanoutDecl) -> Result<bool> {
@@ -480,6 +482,14 @@ impl Parser {
             "meta" => f.meta.extend(self.parse_meta_block()?),
             _ => return Ok(false),
         }
+        Ok(true)
+    }
+
+    fn set_attr(&mut self, kw: &str, slot: &mut Option<ValueExpr>) -> Result<bool> {
+        if kw == "read_scope_from" && slot.is_some() {
+            return Err(self.issue_err("duplicate-field", kw, "duplicate read_scope_from", self.peek().span.clone()));
+        }
+        *slot = Some(self.parse_eq_value()?);
         Ok(true)
     }
 

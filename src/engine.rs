@@ -6,11 +6,12 @@ use crate::engine_checks::{
 };
 use crate::errors::{Result, WfError};
 use crate::evidence::{self, sha256_file};
-use crate::fanout::{activate_fanout, has_sibling_input_drift, maybe_activate_join};
+use crate::fanout::{activate_round, has_sibling_input_drift, maybe_activate_join};
 use crate::ir::{
     CompiledWorkflow, EdgeTarget, ExecutionMode, ExprContext, check_safe_rel_path, eval_bool, validate_field_value,
 };
 use crate::paths::{PathOpts, canonical_ref, is_within_scope, path_segment};
+use crate::read_scope;
 use crate::state::{
     Attempt, AttemptStatus, BudgetState, CompletePayload, Decision, DecisionStatus, ExecutionIdentity, NodeInstance,
     NodeStatus, RunRequest, RunState, RunStatus, ScopeAmendment, now_iso,
@@ -58,6 +59,7 @@ pub fn init_run(repo_root: &Path, wf: CompiledWorkflow, run_id: &str, mut req: R
             NodeInstance {
                 id: id.clone(),
                 spec: spec.clone(),
+                scope_manifest: None,
                 status,
                 visit_count: 0,
                 round: 0,
@@ -115,17 +117,11 @@ pub fn begin_node(state: &mut RunState, node_id: &str, rev: u64, repo_root: &Pat
             )));
         }
     }
-    check_concurrency_exclusions(state, node, repo_root)?;
     if node.spec.execution == ExecutionMode::Coordinator {
         check_distinct_from(state, node, &state.request.owner, None)?;
     }
-
     let resolved_inputs = resolve_node_input_files(state, node, repo_root)?;
-    let mut snap_refs: Vec<String> = resolved_inputs.values().flatten().cloned().collect();
-    for rs in &node.spec.read_scope {
-        snap_refs.push(canonical_ref(repo_root, rs, PathOpts::resolve())?.ref_path);
-    }
-    let input_snapshot = evidence::snapshot(repo_root, &snap_refs, false, Some(&state.runs_dir))?;
+    let input_snapshot = read_scope::freeze(state, node, &resolved_inputs, repo_root)?;
     let decision_answer = latest_answered_decision(state, node_id);
 
     let is_coord = node.spec.execution == ExecutionMode::Coordinator;
@@ -410,42 +406,48 @@ fn apply_edge_target(
             state.block_reason = Some(reason.clone());
             Ok(None)
         }
-        EdgeTarget::Node { node_id: target_id } => {
-            let target_node = state
-                .nodes
-                .get(target_id)
-                .ok_or_else(|| WfError::msg(format!("unknown edge target node '{target_id}'")))?;
-            match target_node.status {
-                NodeStatus::Running | NodeStatus::WaitingDecision => {
-                    return Err(WfError::msg(format!(
-                        "cannot activate target node '{target_id}' while in status {:?}",
-                        target_node.status
-                    )));
-                }
-                NodeStatus::Ready => return Ok(None),
-                NodeStatus::Pending | NodeStatus::Done => {}
-            }
-            if let Some(limit) = state.budget.limit
-                && state.budget.used.saturating_add(cost) > limit
-            {
-                state.status = RunStatus::Blocked;
-                state.block_reason = Some("budget_exceeded".into());
-                return Ok(None);
-            }
-            if target_node.visit_count >= target_node.spec.max_visits {
-                state.status = RunStatus::Blocked;
-                state.block_reason = Some("max_visits_exceeded".into());
-                return Ok(None);
-            }
-            state.budget.used = state.budget.used.saturating_add(cost);
-            state.nodes.get_mut(target_id).expect("verified").status = NodeStatus::Ready;
-            Ok(None)
-        }
+        EdgeTarget::Node { node_id: target_id } => activate_node(state, node_id, target_id, cost),
         EdgeTarget::Fanout { fanout_id } => {
-            activate_fanout(state, fanout_id, cost, ctx, repo_root)?;
+            activate_round(state, fanout_id, cost, ctx, repo_root, Some(node_id))?;
             Ok(None)
         }
     }
+}
+
+fn activate_node(state: &mut RunState, node_id: &str, target_id: &str, cost: u64) -> Result<Option<Decision>> {
+    let target_node =
+        state.nodes.get(target_id).ok_or_else(|| WfError::msg(format!("unknown edge target node '{target_id}'")))?;
+    match target_node.status {
+        NodeStatus::Running | NodeStatus::WaitingDecision => {
+            return Err(WfError::msg(format!(
+                "cannot activate target node '{target_id}' while in status {:?}",
+                target_node.status
+            )));
+        }
+        NodeStatus::Ready if target_node.spec.read_scope_from.is_some() => {
+            return Err(WfError::msg(format!("node '{target_id}' already has a pending scope manifest")));
+        }
+        NodeStatus::Ready => return Ok(None),
+        NodeStatus::Pending | NodeStatus::Done => {}
+    }
+    if let Some(limit) = state.budget.limit
+        && state.budget.used.saturating_add(cost) > limit
+    {
+        state.status = RunStatus::Blocked;
+        state.block_reason = Some("budget_exceeded".into());
+        return Ok(None);
+    }
+    if target_node.visit_count >= target_node.spec.max_visits {
+        state.status = RunStatus::Blocked;
+        state.block_reason = Some("max_visits_exceeded".into());
+        return Ok(None);
+    }
+    let manifest = read_scope::upstream_manifest(state, Some(node_id), target_node.spec.read_scope_from.as_deref())?;
+    state.budget.used = state.budget.used.saturating_add(cost);
+    let target = state.nodes.get_mut(target_id).expect("verified");
+    target.scope_manifest = manifest;
+    target.status = NodeStatus::Ready;
+    Ok(None)
 }
 
 pub fn recover_attempt(state: &mut RunState, attempt_id: &str, reason: &str, rev: u64) -> Result<Value> {
@@ -529,7 +531,8 @@ pub fn amend_scope(
     }
     for node in trial.nodes.values() {
         if node.active_attempt().is_some() && node.spec.write_scope_from_request {
-            check_concurrency_exclusions(&trial, node, repo_root)?;
+            let reads = crate::engine_checks::active_canonical(node, repo_root)?;
+            check_concurrency_exclusions(&trial, node, &reads, repo_root)?;
         }
     }
     state.request.scope = trial.request.scope;

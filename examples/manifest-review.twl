@@ -1,0 +1,23 @@
+workflow "manifest-review" {
+  entry = select
+
+  node select {
+    execution = "coordinator"
+    skill     = "author"
+    goal      = "Save a JSON array of repository-relative paths in the run directory"
+    outputs   = ["files"]
+    on "ok" -> review
+  }
+
+  node review {
+    execution       = "delegated"
+    skill           = "peer-review"
+    goal            = "Review the selected files and record the result in the run directory"
+    read_scope_from = upstream.outputs.files
+    readonly        = true
+    distinct_from   = [run.owner, node.select.executors]
+    outputs         = ["report"]
+    on "ok" -> finish
+    on "failed" -> block("review_failed")
+  }
+}

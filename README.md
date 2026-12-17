@@ -82,7 +82,7 @@ When running multi-step engineering workflows with AI agents, teams usually run 
 
 - **Repository-native safety interlocks**:
   - **Commit-time identity isolation (`distinct_from`)**: mechanically blocks self-review and cross-round/cross-stage executor reuse (`run.owner`, `node.<id>.executors`, `fanout.<id>.executors`, `self.prior_executors`).
-  - **Filesystem scope & concurrency exclusion**: `write_scope`, `read_scope`, `readonly`, and `locks` prevent concurrent write/write or write/read collisions, while confined path canonicalization rejects `..`, symlinks, and out-of-repo paths.
+  - **Filesystem scope & concurrency exclusion**: `write_scope`, `read_scope`, [manifest-based `read_scope_from`](docs/twl-spec.md#key-semantics), `readonly`, and `locks` prevent concurrent write/write or write/read collisions, while confined path canonicalization rejects `..`, symlinks, and out-of-repo paths.
   - **SHA-256 input & sibling freshness**: `input_snapshot` rejects commits when inputs drifted underneath an attempt; `batch_input_drift` blocks parallel `fanout` joins if a sibling drifted.
   - **Auditable exception paths**: evidence-backed scope expansion (`amend`), explicit crash/interruption accounting (`recover`), optimistic `--revision` concurrency, and exact idempotent `complete` replay.
 - **Flat bounded graphs & cross-stage rework budgets**: express explicit `review -> admission -> fix -> validation` cycles, conditional jump-backs, and runtime `fanout`/`join` with a single run-wide `budget` where only rework edges consume `cost`.
@@ -228,6 +228,7 @@ tea-workflow finish --run "$RUN" --revision 7 --json
 - [docs/twl-spec.md](docs/twl-spec.md): TWL language and IR specification
 - [examples/lib/review-cycle.twl](examples/lib/review-cycle.twl): Reusable parameterized review-cycle template
 - [examples/minimal-review.twl](examples/minimal-review.twl): Minimal review workflow
+- [examples/manifest-review.twl](examples/manifest-review.twl): Independent review of files selected by the preceding step
 - [examples/code-and-review.twl](examples/code-and-review.twl): Code intake + review cycle workflow
 - [examples/full-delivery.twl](examples/full-delivery.twl): Multi-cycle delivery + parallel `fanout`/`join` audit workflow
 - [CONTRACT.md](CONTRACT.md) & [REVIEW.md](REVIEW.md): Architecture contract and review checklist

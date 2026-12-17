@@ -28,6 +28,17 @@ pub fn activate_fanout(
     ctx: &ExprContext,
     repo_root: &Path,
 ) -> Result<()> {
+    activate_round(state, fanout_id, cost, ctx, repo_root, None)
+}
+
+pub(crate) fn activate_round(
+    state: &mut RunState,
+    fanout_id: &str,
+    cost: u64,
+    ctx: &ExprContext,
+    repo_root: &Path,
+    upstream: Option<&str>,
+) -> Result<()> {
     let spec = state
         .workflow
         .fanouts
@@ -47,6 +58,7 @@ pub fn activate_fanout(
         }
     }
 
+    let manifest = crate::read_scope::upstream_manifest(state, upstream, spec.read_scope_from.as_deref())?;
     let items = parse_fanout_items(&spec, ctx, repo_root, &state.request.scope)?;
 
     if let Some(limit) = state.budget.limit
@@ -73,33 +85,46 @@ pub fn activate_fanout(
     state.fanout_rounds.insert(fanout_id.to_string(), next_round);
 
     for item in items {
-        let child_id = format!("{fanout_id}[{}]", item.id);
-        let child_spec = build_child_spec(&child_id, &spec, item);
-        if let Some(existing) = state.nodes.get_mut(&child_id) {
-            existing.spec = child_spec;
-            existing.status = NodeStatus::Ready;
-            existing.round = next_round;
-            existing.join_group_id = Some(fanout_id.to_string());
-        } else {
-            state.nodes.insert(
-                child_id.clone(),
-                NodeInstance {
-                    id: child_id,
-                    spec: child_spec,
-                    status: NodeStatus::Ready,
-                    visit_count: 0,
-                    round: next_round,
-                    join_group_id: Some(fanout_id.to_string()),
-                    executors: Vec::new(),
-                    prior_executors: Vec::new(),
-                    outputs: BTreeMap::new(),
-                    facts: BTreeMap::new(),
-                    attempts: Vec::new(),
-                },
-            );
-        }
+        activate_child(state, &spec, item, next_round, manifest.clone());
     }
     Ok(())
+}
+
+fn activate_child(
+    state: &mut RunState,
+    spec: &FanoutSpec,
+    item: ParsedFanoutItem,
+    next_round: u64,
+    manifest: Option<evidence::ArtifactEntry>,
+) {
+    let fanout_id = &spec.id;
+    let child_id = format!("{fanout_id}[{}]", item.id);
+    let child_spec = build_child_spec(&child_id, spec, item);
+    if let Some(existing) = state.nodes.get_mut(&child_id) {
+        existing.spec = child_spec;
+        existing.scope_manifest = manifest;
+        existing.status = NodeStatus::Ready;
+        existing.round = next_round;
+        existing.join_group_id = Some(fanout_id.to_string());
+    } else {
+        state.nodes.insert(
+            child_id.clone(),
+            NodeInstance {
+                id: child_id,
+                spec: child_spec,
+                scope_manifest: manifest,
+                status: NodeStatus::Ready,
+                visit_count: 0,
+                round: next_round,
+                join_group_id: Some(fanout_id.to_string()),
+                executors: Vec::new(),
+                prior_executors: Vec::new(),
+                outputs: BTreeMap::new(),
+                facts: BTreeMap::new(),
+                attempts: Vec::new(),
+            },
+        );
+    }
 }
 
 pub fn maybe_activate_join(state: &mut RunState, fanout_id: &str, round: u64) -> Result<()> {
@@ -292,19 +317,24 @@ fn merge_item_inputs(
         return Ok(merged);
     };
     let obj = val.as_object().ok_or_else(|| WfError::msg("fanout item 'inputs' must be an object"))?;
+    let mut add = |key: String, path: &str| -> Result<()> {
+        if spec.read_scope_from.is_some() && merged.contains_key(&key) {
+            return Err(WfError::msg(format!("duplicate fanout input '{key}' in manifest-based scope")));
+        }
+        check_safe_rel_path(&key, path)?;
+        let path = canonical_ref(repo_root, path, PathOpts::resolve())?.ref_path;
+        merged.insert(key, InputBinding::StaticPath { path });
+        Ok(())
+    };
     for (k, v) in obj {
         if let Some(p) = v.as_str() {
-            check_safe_rel_path(k, p)?;
-            let canon = canonical_ref(repo_root, p, PathOpts::resolve())?.ref_path;
-            merged.insert(k.clone(), InputBinding::StaticPath { path: canon });
+            add(k.clone(), p)?;
         } else if let Some(arr) = v.as_array() {
             for (idx, elem) in arr.iter().enumerate() {
                 let p = elem
                     .as_str()
                     .ok_or_else(|| WfError::msg(format!("fanout item inputs.{k}[{idx}] must be path string")))?;
-                check_safe_rel_path(&format!("{k}[{idx}]"), p)?;
-                let canon = canonical_ref(repo_root, p, PathOpts::resolve())?.ref_path;
-                merged.insert(format!("{k}[{idx}]"), InputBinding::StaticPath { path: canon });
+                add(format!("{k}[{idx}]"), p)?;
             }
         } else {
             return Err(WfError::msg(format!(
@@ -338,6 +368,7 @@ fn build_child_spec(child_id: &str, spec: &FanoutSpec, item: ParsedFanoutItem) -
         inputs: item.inputs,
         outputs: spec.outputs.clone(),
         read_scope: item.read_scope,
+        read_scope_from: spec.read_scope_from.clone(),
         write_scope: item.write_scope,
         write_scope_from_request: spec.write_scope_from_request && !item.write_scope_overridden,
         locks: item.locks,

@@ -353,6 +353,22 @@ pub(crate) fn req_ident_or_str(
     }
 }
 
+pub(crate) fn opt_read_scope_from(
+    v: Option<&ValueExpr>,
+    params: &BTreeMap<String, ValueExpr>,
+    span: &Span,
+) -> Result<Option<String>> {
+    let Some(raw) = v else { return Ok(None) };
+    if let ValueExpr::Ident(path) = subst_value(raw, params)
+        && let Some(key) = path.strip_prefix("upstream.outputs.")
+        && !key.is_empty()
+        && !key.contains('.')
+    {
+        return Ok(Some(key.to_string()));
+    }
+    Err(span_err("invalid-read-scope-source", "read_scope_from", "expected upstream.outputs.<key>", span))
+}
+
 pub(crate) fn opt_write_scope(
     v: Option<&ValueExpr>,
     params: &BTreeMap<String, ValueExpr>,

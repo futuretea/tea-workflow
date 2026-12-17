@@ -144,6 +144,8 @@ pub struct Attempt {
 pub struct NodeInstance {
     pub id: String,
     pub spec: NodeSpec,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope_manifest: Option<crate::evidence::ArtifactEntry>,
     pub status: NodeStatus,
     pub visit_count: u64,
     pub round: u64,

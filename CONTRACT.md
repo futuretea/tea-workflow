@@ -13,7 +13,7 @@
 | `src/twl/` (`ast.rs`, `lexer.rs`, `parser.rs`, `expr_parser.rs`, `loader.rs`, `lowering.rs`, `checker.rs`, `expr_checker.rs`, `compiler.rs`) | Zero-dependency TWL lexer, parser, repo-relative `import` loader, bounded template expander (`depth <= 16`, `nodes <= 256`, `edges <= 1024`), strict expression type-checker, and static reachability/termination verifier |
 | `src/ir.rs` | `twl.ir.v1` frozen graph IR, `ExprIr` pure evaluator, and typed `FieldType` validator |
 | `src/state.rs` | `twl.run.v1` aggregate state, closed narrow status enums (`RunStatus`, `NodeStatus`, `AttemptStatus`, `DecisionStatus`) |
-| `src/engine.rs`, `src/engine_checks.rs`, `src/fanout.rs` | Core state-machine transitions, concurrency scope/lock exclusions, commit-time `distinct_from` isolation, single `input_snapshot` drift pipeline, serial `fanout` rounds, and exact idempotent `complete` replay |
+| `src/engine.rs`, `src/engine_checks.rs`, `src/read_scope.rs`, `src/fanout.rs` | Core state-machine transitions, concurrency scope/lock exclusions, commit-time `distinct_from` isolation, single `input_snapshot` drift pipeline, serial `fanout` rounds, and exact idempotent `complete` replay |
 | `src/commands.rs`, `src/main.rs`, `src/ledger.rs`, `src/graph.rs` | 15 generic CLI subcommands, exit codes `0/1/2/3`, read-only generic ledger metrics, and Mermaid/DOT graph rendering |
 | `src/store.rs`, `src/paths.rs`, `src/evidence.rs`, `src/errors.rs` | Single atomic `0o600` persistence entry (`.run.lock` + temp/fsync/rename), confined repo-relative path canonicalization, SHA-256 snapshot freshness, and Span-aware errors |
 
@@ -23,6 +23,7 @@
 - **I2 (Revision monotonicity & idempotency)**: Committed non-replay mutations increment `revision` by 1; exact `(attempt_id, base_revision, result_digest)` replay returns exit 0 with unchanged `revision` (even on terminal runs); conflicting replay exits 1.
 - **I3 (Terminal immutability)**: `completed`, `blocked`, and `stopped` runs reject all non-replay write commands with exit 3 and zero mutation.
 - **I4 (Concurrency & activation safety)**: At most 1 active attempt per node; active attempts never overlap on `write/write`, `write/read`, or shared `locks`; edge activation fails closed on `running`/`waiting_decision` targets; `-> <fanout>` rejects while any child of the same `join_group_id` is `ready|running|waiting_decision`.
+  - With `read_scope_from`, the activating attempt supplies a content-bound manifest. `begin` freezes its path, expanded members, static reads and explicit inputs together. These same roots govern the envelope, exclusions (including amendments), readonly output checks and I7 freshness until the attempt ends.
 - **I5 (Commit-time identity isolation)**: `distinct_from` is evaluated at `begin` (`coordinator`), `bind`, and `complete` commit time, recording `interrupted` and direct `complete --execution` bodies into `node.executors` (excluding `not_dispatched`) and rejecting conflicting `--execution` on `bound` attempts.
 - **I6 (Bounded convergence)**: `visit_count <= max_visits` and `budget.used <= budget.limit` always hold; over-limit edges atomically transition `Run -> blocked`.
 - **I7 (Batch sibling drift & round isolation)**: Same-`(join_group_id, round)` succeeded sibling drift atomically transitions `Run -> blocked(batch_input_drift)` without advancing `join` or consuming `budget`.

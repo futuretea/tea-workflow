@@ -112,6 +112,8 @@ pub struct NodeSpec {
     pub outputs: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub read_scope: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read_scope_from: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub write_scope: Vec<String>,
     #[serde(default, skip_serializing_if = "is_false")]
@@ -148,6 +150,8 @@ pub struct FanoutSpec {
     pub outputs: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub read_scope: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read_scope_from: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub write_scope: Vec<String>,
     #[serde(default, skip_serializing_if = "is_false")]
