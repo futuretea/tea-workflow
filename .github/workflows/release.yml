@@ -237,6 +237,7 @@ jobs:
           PRERELEASE: ${{ needs.verify.outputs.prerelease }}
           REPO_PRIVATE: ${{ github.event.repository.private }}
         run: |
+          set -euo pipefail
           if [ -z "$NODE_AUTH_TOKEN" ]; then
             echo "NPM_TOKEN secret is not configured; cannot publish @futuretea/tea-workflow." >&2
             exit 1
@@ -248,17 +249,52 @@ jobs:
           if [ "$PRERELEASE" = "true" ]; then
             PUBLISH_ARGS+=(--tag next)
           fi
+
+          publish_pkg() {
+            local dir="$1"
+            local pkg_name pkg_ver existing attempt log_file rc delay
+            pkg_name="$(node -p 'JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).name' "$dir/package.json")"
+            pkg_ver="$(node -p 'JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).version' "$dir/package.json")"
+
+            for attempt in 1 2 3 4 5 6; do
+              if existing="$(npm view "${pkg_name}@${pkg_ver}" version 2>/dev/null)" && [ "$existing" = "$pkg_ver" ]; then
+                echo "Skipping ${pkg_name}@${pkg_ver} (already published)"
+                return 0
+              fi
+
+              echo "Publishing ${pkg_name}@${pkg_ver} from ${dir} (attempt ${attempt}/6) ..."
+              log_file="$(mktemp)"
+              if (cd "$dir" && npm publish "${PUBLISH_ARGS[@]}") >"$log_file" 2>&1; then
+                cat "$log_file"
+                rm -f "$log_file"
+                return 0
+              else
+                rc=$?
+              fi
+              cat "$log_file"
+
+              if grep -Eq 'code E409|409 Conflict' "$log_file" && [ "$attempt" -lt 6 ]; then
+                rm -f "$log_file"
+                delay=$((attempt * 20))
+                echo "npm registry returned 409 Conflict for ${pkg_name}@${pkg_ver}; retrying in ${delay}s ..."
+                sleep "$delay"
+                continue
+              fi
+
+              rm -f "$log_file"
+              return "$rc"
+            done
+          }
+
           for dir in \
             dist/npm/tea-workflow-darwin-arm64 \
             dist/npm/tea-workflow-darwin-x64 \
             dist/npm/tea-workflow-linux-x64-gnu \
             dist/npm/tea-workflow-linux-arm64-gnu \
-            dist/npm/tea-workflow-win32-x64-msvc; do
-            echo "Publishing $dir ..."
-            (cd "$dir" && npm publish "${PUBLISH_ARGS[@]}")
+            dist/npm/tea-workflow-win32-x64-msvc \
+            dist/npm/tea-workflow; do
+            publish_pkg "$dir"
           done
-          echo "Publishing dist/npm/tea-workflow ..."
-          (cd dist/npm/tea-workflow && npm publish "${PUBLISH_ARGS[@]}")
 
   publish-homebrew:
     name: Trigger Homebrew Tap Sync
