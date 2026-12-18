@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-17
+
 ### Added
 
 - Nodes and fanouts can use `read_scope_from = upstream.outputs.files` to snapshot a manifest and its members alongside explicit inputs and static reads. Each visit binds the manifest from its activating attempt.
