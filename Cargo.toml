@@ -1,6 +1,6 @@
 [package]
 name = "tea-workflow"
-version = "0.3.1"
+version = "0.3.2"
 edition = "2024"
 rust-version = "1.89"
 description = "Declarative passive control-plane CLI for AI engineering delivery and review workflows."

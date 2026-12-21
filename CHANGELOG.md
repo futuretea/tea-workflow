@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-20
+
+### Fixed
+
+- Linux optional npm platform packages (`@futuretea/tea-workflow-linux-x64-gnu` and `@futuretea/tea-workflow-linux-arm64-gnu`) now declare `"libc": ["glibc"]` instead of `"libc": ["gnu"]` so npm and pnpm install them on glibc Linux hosts.
+
 ## [0.3.1] - 2026-12-17
 
 ### Fixed
